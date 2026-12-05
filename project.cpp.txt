@@ -1,0 +1,1651 @@
+#include <windows.h>
+#include <iostream>
+#include <fstream>
+#include <stdio.h>
+#include <stdlib.h>
+#include <conio.h>
+#include <cmath>
+#include "mygraphics.h"
+#include "myconsole.h"
+using namespace std;
+
+// ============================================================
+//  THE SOLE SURVIVOR  –  FINAL COMPLETE VERSION  (WITH SOUND)
+//  Level 1 = Ogres + UFOs
+//  Level 2 = Soldiers ? Miniboss ? Final Boss
+//  Controls (both levels):
+//      A / D   = move
+//      J       = short jump
+//      L       = long jump
+//      SPACE   = shoot
+//      ESC     = quit
+//
+//  SOUND NOTE:
+//  I use Beep() for all sounds. Beep() come from <windows.h>
+//  so I dont need to add any new include.
+// ============================================================
+
+// -----------------------------------------------------------------
+// Constants
+// -----------------------------------------------------------------
+// G is gravity. Every frame the falling speed of the player go up by this number.
+const double G = 1.0;
+// jumpSpeed = how strong the short jump is (L key use longJumpSpeed).
+// We use it as MINUS later, because UP is minus on the screen.
+const double jumpSpeed = 22.0;
+const double longJumpSpeed = 28.0;
+// maxFall = the fastest fall speed. Player cannot fall faster than this.
+const double maxFall = 30.0;
+// Platform size in pixels. numPlatforms = how many platforms we have.
+const int platWidth = 250;
+const int platHeight = 40;
+const int numPlatforms = 4;
+// groundY = the y place where the player stand on the ground.
+// groundTop = the y place where the green ground start on the screen.
+const int groundY = 900;
+const int groundTop = 1006;
+// Player y is the center of the head.
+// Feet are 100 pixels below y, top of head is 30 pixels above y, half width is 25.
+// We use these numbers for the touching and landing checks.
+const int playerFootOffset = 100;
+const int playerHeadOffset = 30;
+const int playerHalfWidth = 25;
+// Max bullets that can fly on the screen in same time (maxEnemyBullets is same, but for enemies).
+const int maxBullets = 8;
+const int maxEnemyBullets = 50;
+const int maxEnemies = 20;
+const int maxMinibosses = 1;
+// frameDelay = wait time (in ms) at the end of every frame. Without it the game is too fast.
+const int frameDelay = 20;
+const int startHealth = 10;
+// hurtFrames = after player get hurt, he is safe for 50 frames (about 1 second).
+const int hurtFrames = 50;
+
+const int enemyStartHealth = 3;
+const int minibossStartHealth = 10;
+const int finalBossStartHealth = 20;
+
+const int enemyHalfWidth = 15;
+const int enemyTopOffset = 45;
+const int enemyBottomOffset = 40;
+
+const int fbHalfWidth = 120;
+const int fbHeight = 290;
+const int fbBulletHeight = 170;
+
+const int startAmmo = 8;          // starting bullets
+const int maxAmmo = 20;         // maximum the player can hold
+const int ammoPackAmount = 4;          // how many bullets one pack gives
+const int ammoSpawnFrames = 200;        // every 4 seconds (200 * 20 ms)
+
+int platCoords[10][2] = { 0 };
+COLORREF playerColor = RGB(0, 0, 0);
+COLORREF backColor = RGB(0, 75, 255);
+
+// -----------------------------------------------------------------
+// Parallel arrays + ammo system
+// -----------------------------------------------------------------
+// PARALLEL ARRAYS: arrays with the same number (index) belong to the same thing.
+// Example: enemyX[0], enemyY[0] and enemyHealth[0] are all for enemy number 0.
+// ammo = how many bullets the player have now.
+int  ammo = 0;
+
+// Player bullets. bulletActive true = bullet is flying, false = this place is free.
+// bulletDir is 1 (go right) or -1 (go left). bulletCount = how many bullets are flying now.
+int  bulletX[maxBullets];
+int  bulletY[maxBullets];
+int  bulletDir[maxBullets];
+bool bulletActive[maxBullets];
+int  bulletCount = 0;
+
+// Enemy bullets (eb = enemy bullet). They are double because they fly in a slanted line.
+// ebVx and ebVy = speed of the bullet in x and in y.
+double ebX[maxEnemyBullets];
+double ebY[maxEnemyBullets];
+double ebVx[maxEnemyBullets];
+double ebVy[maxEnemyBullets];
+bool   ebActive[maxEnemyBullets];
+
+// Enemy data. enemyType: 1 = ogre, 2 = UFO, 0 = soldier.
+// enemyLeft and enemyRight = the walking limits. enemyAlive false = enemy is dead.
+int  enemyX[maxEnemies];
+int  enemyY[maxEnemies];
+int  enemyDir[maxEnemies];
+int  enemyLeft[maxEnemies];
+int  enemyRight[maxEnemies];
+int  enemyHealth[maxEnemies];
+int  enemyType[maxEnemies];          // 1 = ogre, 2 = UFO, 0 = soldier
+int  enemyShootTimer[maxEnemies];
+bool enemyAlive[maxEnemies];
+int  enemyCount = 0;
+
+// Miniboss data (same idea like the enemies, but only one miniboss).
+int  minibossX[maxMinibosses];
+int  minibossY[maxMinibosses];
+int  minibossDir[maxMinibosses];
+int  minibossLeft[maxMinibosses];
+int  minibossRight[maxMinibosses];
+int  minibossHealth[maxMinibosses];
+int  minibossShootTimer[maxMinibosses];
+bool minibossAlive[maxMinibosses];
+int  minibosscount = 0;
+
+// Final boss data (fb = final boss).
+int  fbX = 0, fbY = 0, fbDir = -1;
+int  fbLeft = 250, fbRight = 1750;
+int  fbHealth = 0, fbShootTimer = 0;
+bool fbAlive = false;
+int  fbOriginX = 275, fbOriginY = 618;
+
+// Ammo pack (spawns on 2nd platform from bottom = platform index 2)
+// Ammo pack data. ammoSpawnTimer count the frames until the next pack come.
+int  ammoPackX = 0;
+int  ammoPackY = 0;
+bool ammoPackActive = false;
+int  ammoSpawnTimer = 0;
+
+// playerDied = true when player health is 0. main() use it to show GAME OVER.
+bool playerDied = false;
+
+// -----------------------------------------------------------------
+// Forward declarations
+// -----------------------------------------------------------------
+// FORWARD DECLARATIONS: here I only tell the computer the names of the functions, so I can use them before their real code.
+void DrawPlatform(int x, int y);
+void DrawPlayer(int x, int y, int facing, COLORREF col, COLORREF bg);
+void DrawEnemy(int x, int y, COLORREF col, COLORREF bg);
+void DrawOgre(int x, int y, int facing, COLORREF col, COLORREF bg);
+void DrawUFO(int x, int y, int facing, COLORREF col, COLORREF bg);
+void DrawMiniBoss(int x, int y, COLORREF col, COLORREF bg);
+void DrawFinalBoss(int cx, int fy);
+int  bx(int v);
+int  by(int v);
+void DrawBullet(int x, int y, COLORREF col);
+void DrawEnemyBullet(int x, int y);
+void DrawHealth(int hp);
+void DrawAmmo(int count);
+void DrawAmmoPack(int x, int y);
+void EraseBox(int l, int t, int r, int b);
+void hideCursor();
+
+bool OverlapsPlatformX(int posX, int i);
+bool SideHit(int posX, int posY);
+bool TryLand(int posX, int oldY, int newY, double vy, int& landY);
+bool HitPlatformBottom(int posX, int oldY, int newY, double vy, int& pushY);
+bool BodyTouchesPlayer(int px, int py);
+bool EnemyBulletHitsPlayer(int px, int py);
+bool PlayerTouchesAmmoPack(int px, int py);
+
+void UpdateBullets();
+void UpdateEnemies();
+void Updateminiboss();
+void UpdateFinalBoss();
+void UpdateEnemyFire(int px, int py);
+void UpdateEnemyBullets();
+void ResetEnemyBullets();
+void SpawnEnemyBullet(int sx, int sy, int tx, int ty);
+void SpawnBullet(int px, int py, int facing);
+void UpdateAmmoPack();
+void SpawnAmmoPack();
+
+bool Level1();
+bool PlayGame();
+void GameOverScreen(int maxX, int maxY);
+void WinScreen(int maxX, int maxY);
+void ShowHopeMessage(int maxX, int maxY);
+
+// SOUND functions (the code of them is below, after main)
+// I write them here too so the other functions can use them before they are made
+void playWinSound();
+void playLoseSound();
+void playStartSound();
+void playLevelClearSound();
+void playShootSound();
+void playHitSound();
+void playKillSound();
+void playHurtSound();
+void playPickupSound();
+void playBossSound();
+
+// -----------------------------------------------------------------
+// Entry point
+// -----------------------------------------------------------------
+int main()
+{
+    // srand make the random numbers different every time we run the game.
+    srand((unsigned)GetTickCount64());
+    // Make the console window full screen.
+    ShowWindow(GetConsoleWindow(), SW_MAXIMIZE);
+    Sleep(500);
+    RECT area;
+    GetClientRect(GetConsoleWindow(), &area);
+    // maxX and maxY = the size of the screen.
+    int maxX = area.right;
+    int maxY = area.bottom;
+
+    // Platform places. platCoords[i][0] is x and platCoords[i][1] is y of platform number i.
+    platCoords[0][0] = 400;  platCoords[0][1] = 200;
+    platCoords[1][0] = 775;  platCoords[1][1] = 500;
+    platCoords[2][0] = 1150; platCoords[2][1] = 700;   // 2nd from bottom
+    platCoords[3][0] = 775;  platCoords[3][1] = 800;
+
+    char intro[] = "THE  SOLE";
+    char introAsWell[] = "SURVIVOR";
+    char pressToExit[] = "Press ESC to exit";
+    char pressToPlay[] = "Press S to start";
+    char quit[] = "YOU QUIT??";
+    char quitAsWell[] = "WHAT A LOSER.....";
+    char controls[] = "GAME CONTROLS";
+    char movement[] = "Press D and A ";
+    char movementAsWell[] = "to move forward";
+    char alsoMovement[] = "and backward";
+    char jump[] = "Press J to Jump";
+    char jumpAsWell[] = "and L to Long Jump";
+    char shoot[] = "Press SPACE";
+    char shootAsWell[] = "to shoot";
+    char enemies[] = "ENEMIES";
+    char ogre[] = "Ogres can only be";
+    char ogreAsWell[] = "hit from the back";
+    char UFO[] = "UFOs only take 1";
+    char UFOAsWell[] = "hit to die";
+    char devil[] = "Devils shoot too";
+    char ammo[] = "TIP: Collect ammo";
+    char LevelOne[] = "LEVEL 1";
+
+
+    bool running = true;
+    // MAIN MENU LOOP: show the first screen again and again until player press ESC.
+    while (running)
+    {
+        myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+        myDrawTextWithFont(820, 400, 100, intro, RGB(255, 255, 255), backColor);
+        myDrawTextWithFont(800, 530, 100, introAsWell, RGB(255, 255, 255), backColor);
+        myDrawTextWithFont(860, 750, 40, pressToExit, RGB(0, 0, 0), backColor);
+        myDrawTextWithFont(870, 800, 40, pressToPlay, RGB(0, 0, 0), backColor);
+        hideCursor();
+
+        // Wait for a key (max 100 ms). key = the number of the key that player press.
+        int key = CheckKeyPressed(100);
+        // 27 is the number of the ESC key.
+        if (key == 27) {
+            running = false;
+            ClearScreen();
+            Sleep(150);
+            myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+            myDrawTextWithFont(780, 400, 100, quit, RGB(0, 0, 0), backColor);
+            myDrawTextWithFont(740, 530, 100, quitAsWell, RGB(0, 0, 0), backColor);
+            playLoseSound();        // SOUND: player quit so play the sad sound (he is a loser :) )
+        }
+        else if (key == 'S' || key == 's') {
+            // Player press S, so the game start: show controls, then Level 1.
+            playStartSound();       // SOUND: play small happy sound when game start
+            ClearScreen();
+            Sleep(150);
+            myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+            myDrawTextWithFont(600, 100, 150, controls, RGB(0, 0, 0), backColor);
+            myDrawTextWithFont(110, 300, 40, movement, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(100, 360, 40, movementAsWell, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(110, 420, 40, alsoMovement, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(840, 300, 40, jump, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(820, 360, 40, jumpAsWell, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(1600, 300, 40, shoot, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(1610, 360, 40, shootAsWell, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(800, 480, 100, enemies, RGB(0, 0, 0), backColor);
+            DrawOgre(150, 650, -1, RGB(0, 0, 0), RGB(110, 107, 17));
+            myDrawTextWithFont(75, 770, 40, ogre, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(80, 830, 40, ogreAsWell, RGB(255, 255, 255), backColor);
+            DrawUFO(900, 670, -1, RGB(0, 0, 0), RGB(192, 192, 192));
+            myDrawTextWithFont(840, 770, 40, UFO, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(880, 830, 40, UFOAsWell, RGB(255, 255, 255), backColor);
+            DrawEnemy(1700, 700, RGB(200, 30, 30), RGB(255, 30, 30));
+            myDrawTextWithFont(1600, 770, 40, devil, RGB(255, 255, 255), backColor);
+            myDrawTextWithFont(820, 900, 40, ammo, RGB(0, 0, 0), backColor);
+            Sleep(10000);
+            ClearScreen();
+            Sleep(150);
+
+            myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+            myDrawTextWithFont(780, 450, 150, LevelOne, RGB(0, 0, 0), backColor);
+            Sleep(2000);
+            ClearScreen();
+            Sleep(150);
+
+            // Play level 1. It give back true if player win, false if not.
+            bool wonLevel1 = Level1();
+
+            if (wonLevel1) {
+                ShowHopeMessage(maxX, maxY);
+                ClearScreen();
+                Sleep(150);
+                myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+                myDrawTextWithFont(780, 450, 150, (char*)"LEVEL 2", RGB(0, 0, 0), backColor);
+                Sleep(2000);
+                ClearScreen();
+                Sleep(150);
+
+                // Play level 2. It give back true if player win, false if not.
+                bool wonLevel2 = PlayGame();
+                // Win = show win screen. Die = show game over screen.
+                // (If player press ESC inside the level, nothing show and we go back to menu.)
+                if (wonLevel2)
+                    WinScreen(maxX, maxY);
+                else if (playerDied)
+                    GameOverScreen(maxX, maxY);
+            }
+            else if (playerDied) {
+                GameOverScreen(maxX, maxY);
+            }
+        }
+    }
+    Sleep(2000);
+    ClearScreen();
+    return 0;
+}
+
+// -----------------------------------------------------------------
+// SOUND PART  (all the sound functions are here)
+//
+// How Beep work:   Beep(number1, number2);
+//    number1 = how high the sound is (big number = thin high sound, small number = fat low sound)
+//    number2 = how long the sound play. It is in milliseconds (1000 = 1 second)
+//
+// VERY IMPORTANT:
+//    When Beep is playing, the whole game wait (stop) until the sound finish.
+//    So inside the game (shoot, hit etc) I use VERY SHORT sound (20 to 60 ms)
+//    or else the game will lag. Long sounds (win, lose) are only used on the
+//    screens where game is already finish, so there is no problem.
+// -----------------------------------------------------------------
+
+// Win sound: notes go UP like happy music (same logic of my sample code)
+void playWinSound()
+{
+    Beep(523, 200);     // first note, short
+    Beep(659, 200);     // second note, a little higher
+    Beep(784, 200);     // third note, more higher
+    Beep(1047, 500);    // last note, very high and long
+}
+
+// Lose sound: notes go DOWN like sad music
+void playLoseSound()
+{
+    Beep(400, 400);     // first note
+    Beep(300, 400);     // lower note
+    Beep(200, 700);     // lowest note and long
+}
+
+// Start sound: three fast notes going up, play when player press S
+void playStartSound()
+{
+    Beep(600, 80);
+    Beep(800, 80);
+    Beep(1000, 120);
+}
+
+// Level clear sound: small happy sound when player finish level 1
+void playLevelClearSound()
+{
+    Beep(523, 150);
+    Beep(784, 150);
+    Beep(1047, 300);
+}
+
+// Shoot sound: very very short, because it play many times in the game
+void playShootSound()
+{
+    Beep(1200, 20);
+}
+
+// Hit sound: when bullet hit the enemy but enemy is not dead yet
+void playHitSound()
+{
+    Beep(700, 20);
+}
+
+// Kill sound: when the enemy die (two notes going down)
+void playKillSound()
+{
+    Beep(400, 30);
+    Beep(250, 40);
+}
+
+// Hurt sound: when the player get hurt. Low sound so player know something is bad
+void playHurtSound()
+{
+    Beep(200, 60);
+}
+
+// Pickup sound: when player take the ammo pack (two notes going up)
+void playPickupSound()
+{
+    Beep(900, 30);
+    Beep(1300, 30);
+}
+
+// Boss sound: low and scary sound when boss come
+void playBossSound()
+{
+    Beep(150, 200);
+    Beep(120, 250);
+}
+
+// -----------------------------------------------------------------
+// Screens
+// -----------------------------------------------------------------
+void ShowHopeMessage(int maxX, int maxY)
+{
+    ClearScreen();
+    Sleep(150);
+    myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+    myDrawTextWithFont(520, 400, 70, (char*)"There may be hope", RGB(255, 255, 255), backColor);
+    myDrawTextWithFont(620, 500, 70, (char*)"for you after all", RGB(255, 255, 255), backColor);
+    playLevelClearSound();      // SOUND: player win level 1 so play happy sound
+    Sleep(3000);
+}
+
+void GameOverScreen(int maxX, int maxY)
+{
+    char over[] = "GAME OVER";
+    ClearScreen();
+    Sleep(150);
+    myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+    myDrawTextWithFont(700, 450, 150, over, RGB(255, 255, 255), backColor);
+    playLoseSound();            // SOUND: player die so play the sad sound
+    Sleep(2500);
+    ClearScreen();
+    Sleep(150);
+}
+
+void WinScreen(int maxX, int maxY)
+{
+    char win[] = "YOU WIN!";
+    ClearScreen();
+    Sleep(150);
+    myRect(0, 0, (int)(1.5 * maxX), (int)(1.5 * maxY), RGB(0, 0, 0), backColor);
+    myDrawTextWithFont(740, 450, 150, win, RGB(255, 255, 255), backColor);
+    playWinSound();             // SOUND: player win the game so play the happy sound
+    Sleep(2500);
+    ClearScreen();
+    Sleep(150);
+}
+
+// -----------------------------------------------------------------
+// Drawing helpers
+// -----------------------------------------------------------------
+// EraseBox: paint a box with the background color (it never erase the green ground).
+void EraseBox(int l, int t, int r, int b)
+{
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (b > groundTop - 1) b = groundTop - 1;
+    myRect(l, t, r, b, backColor, backColor);
+}
+
+void DrawPlatform(int x, int y)
+{
+    myRect(x, y, x + platWidth, y + platHeight, RGB(165, 42, 42), RGB(165, 42, 42));
+}
+
+// DrawPlayer: head = circle, body = box, arms and legs = lines, gun = text. x and y = center of the head.
+void DrawPlayer(int x, int y, int facing, COLORREF col, COLORREF bg)
+{
+    char gunR[] = { "|==" };
+    char gunL[] = { "==|" };
+    char eye[] = { "0" };
+    char mouth[] = { "=" };
+
+    myEllipse(x - 30, y + 30, x + 30, y - 30, RGB(0, 0, 0), RGB(255, 255, 255));
+    myDrawText(x - 10, y - 12, 5, eye, col, RGB(255, 0, 0));
+    myDrawText(x + 4, y - 12, 5, eye, col, RGB(255, 0, 0));
+    myDrawText(x - 4, y + 2, 5, mouth, col, bg);
+    myRect(x - 20, y + 20, x + 20, y + 66, col, bg);
+
+    if (facing > 0) {
+        myLine(x - 20, y + 35, x - 40, y + 60, col);
+        myLine(x + 20, y + 35, x + 40, y + 35, col);
+        myDrawText(x + 40, y + 28, 5, gunR, col, bg);
+    }
+    else if (facing < 0) {
+        myLine(x - 20, y + 35, x - 40, y + 35, col);
+        myLine(x + 20, y + 35, x + 40, y + 60, col);
+        myDrawText(x - 60, y + 28, 5, gunL, col, bg);
+    }
+    else {
+        myLine(x - 20, y + 35, x - 40, y + 60, col);
+        myLine(x + 20, y + 35, x + 40, y + 60, col);
+    }
+
+    myLine(x - 8, y + 66, x - 8, y + 90, col);
+    myLine(x + 8, y + 66, x + 8, y + 90, col);
+    myRect(x - 18, y + 90, x - 4, y + 100, col, bg);
+    myRect(x + 4, y + 90, x + 18, y + 100, col, bg);
+}
+
+// DrawEnemy: draw a soldier (box body, circle head).
+void DrawEnemy(int x, int y, COLORREF col, COLORREF bg)
+{
+    myRect(x - 15, y - 10, x + 15, y + 40, RGB(0, 0, 0), col);
+    myEllipse(x - 12, y - 35, x + 12, y - 8, RGB(0, 0, 0), col);
+    myLine(x - 8, y - 30, x - 13, y - 45, RGB(190, 190, 200));
+    myLine(x + 8, y - 30, x + 13, y - 45, RGB(190, 190, 200));
+    myRect(x - 8, y - 26, x - 2, y - 21, RGB(0, 0, 0), RGB(255, 230, 0));
+    myRect(x + 2, y - 26, x + 8, y - 21, RGB(0, 0, 0), RGB(255, 230, 0));
+}
+
+// DrawOgre: draw the ogre. The picture change when facing change (left or right).
+void DrawOgre(int x, int y, int facing, COLORREF col, COLORREF bg)
+{
+    char eye[] = { "0" };
+    if (facing < 0) {
+        myRect(x - 30, y, x - 15, y + 50, col, RGB(165, 42, 42));
+        myEllipse(x - 30, y + 45, x - 5, y + 70, col, bg);
+        myEllipse(x + 75, y + 45, x + 100, y + 70, col, bg);
+        myEllipse(x - 10, y + 25, x + 80, y + 100, col, bg);
+        myRect(x + 10, y, x + 60, y + 40, col, bg);
+        myDrawText(x + 20, y + 10, 20, eye, RGB(0, 0, 0), bg);
+        myDrawText(x + 35, y + 10, 20, eye, RGB(0, 0, 0), bg);
+    }
+    else {
+        myRect(x + 85, y, x + 100, y + 50, col, RGB(165, 42, 42));
+        myEllipse(x - 30, y + 45, x - 5, y + 70, col, bg);
+        myEllipse(x + 75, y + 45, x + 100, y + 70, col, bg);
+        myEllipse(x - 10, y + 25, x + 80, y + 100, col, bg);
+        myRect(x + 10, y, x + 60, y + 40, col, bg);
+        myDrawText(x + 28, y + 10, 20, eye, RGB(0, 0, 0), bg);
+        myDrawText(x + 43, y + 10, 20, eye, RGB(0, 0, 0), bg);
+    }
+}
+
+// DrawUFO: draw the UFO with 2 circles and 2 lines for legs.
+void DrawUFO(int x, int y, int facing, COLORREF col, COLORREF bg)
+{
+    myEllipse(x, y, x + 54, y + 20, col, bg);
+    myEllipse(x - 5, y + 15, x + 60, y + 60, col, bg);
+    myLine(x + 15, y + 57, x + 5, y + 80, col);
+    myLine(x + 40, y + 57, x + 50, y + 80, col);
+}
+
+// DrawMiniBoss: draw the miniboss (a big purple soldier).
+void DrawMiniBoss(int x, int y, COLORREF col, COLORREF bg)
+{
+    myRect(x - 35, y - 50, x + 35, y + 60, RGB(0, 0, 0), col);
+    myEllipse(x - 28, y - 85, x + 28, y - 45, RGB(0, 0, 0), col);
+    myLine(x - 22, y - 68, x - 34, y - 100, RGB(190, 190, 200));
+    myLine(x + 22, y - 68, x + 34, y - 100, RGB(190, 190, 200));
+    myRect(x - 18, y - 70, x - 6, y - 62, RGB(0, 0, 0), RGB(255, 230, 0));
+    myRect(x + 6, y - 70, x + 18, y - 62, RGB(0, 0, 0), RGB(255, 230, 0));
+    myRect(x - 15, y - 54, x + 15, y - 50, RGB(0, 0, 0), RGB(0, 0, 0));
+    myRect(x - 20, y - 20, x + 20, y + 5, RGB(0, 0, 0), RGB(190, 190, 200));
+}
+
+int bx(int v) { return fbOriginX + (v - 275) * 3 / 5; }
+int by(int v) { return fbOriginY + (v - 618) * 3 / 5; }
+
+void DrawFinalBoss(int cx, int fy)
+{
+    fbOriginX = cx;
+    fbOriginY = fy;
+
+    COLORREF white = RGB(255, 255, 255);
+    COLORREF off_white = RGB(230, 225, 215);
+    COLORREF black = RGB(15, 15, 20);
+    COLORREF dark_gray = RGB(45, 45, 55);
+    COLORREF blood_red = RGB(180, 0, 15);
+    COLORREF bright_red = RGB(255, 30, 30);
+    COLORREF dark_red = RGB(90, 0, 10);
+    COLORREF orange = RGB(255, 120, 0);
+    COLORREF gold = RGB(255, 200, 0);
+
+    myLine(bx(215), by(215), bx(210), by(130), bright_red);
+    myLine(bx(250), by(215), bx(210), by(130), bright_red);
+    myLine(bx(215), by(215), bx(250), by(215), bright_red);
+    myLine(bx(335), by(215), bx(340), by(130), bright_red);
+    myLine(bx(300), by(215), bx(340), by(130), bright_red);
+    myLine(bx(300), by(215), bx(335), by(215), bright_red);
+
+    myEllipse(bx(215), by(185), bx(335), by(300), bright_red, off_white);
+    myEllipse(bx(238), by(220), bx(262), by(242), black, bright_red);
+    myEllipse(bx(288), by(220), bx(312), by(242), black, bright_red);
+    myEllipse(bx(247), by(227), bx(253), by(235), gold, gold);
+    myEllipse(bx(297), by(227), bx(303), by(235), gold, gold);
+
+    myLine(bx(232), by(212), bx(266), by(224), black);
+    myLine(bx(232), by(214), bx(266), by(226), black);
+    myLine(bx(318), by(212), bx(284), by(224), black);
+    myLine(bx(318), by(214), bx(284), by(226), black);
+
+    myRect(bx(245), by(265), bx(305), by(282), black, dark_red);
+    myLine(bx(252), by(265), bx(257), by(278), white);
+    myLine(bx(262), by(265), bx(257), by(278), white);
+    myLine(bx(288), by(265), bx(293), by(278), white);
+    myLine(bx(298), by(265), bx(293), by(278), white);
+
+    myRect(bx(255), by(300), bx(295), by(325), bright_red, dark_gray);
+    myRect(bx(195), by(325), bx(355), by(455), bright_red, blood_red);
+    myEllipse(bx(255), by(360), bx(295), by(400), gold, orange);
+    myRect(bx(205), by(455), bx(345), by(480), gold, black);
+
+    myRect(bx(175), by(315), bx(220), by(355), bright_red, black);
+    myLine(bx(175), by(315), bx(155), by(285), bright_red);
+    myLine(bx(195), by(315), bx(155), by(285), bright_red);
+    myRect(bx(330), by(315), bx(375), by(355), bright_red, black);
+    myLine(bx(375), by(315), bx(395), by(285), bright_red);
+    myLine(bx(355), by(315), bx(395), by(285), bright_red);
+
+    myLine(bx(215), by(480), bx(239), by(480), bright_red);
+    myLine(bx(175), by(590), bx(199), by(590), bright_red);
+    myLine(bx(215), by(480), bx(175), by(590), bright_red);
+    myLine(bx(239), by(480), bx(199), by(590), bright_red);
+    myLine(bx(311), by(480), bx(335), by(480), bright_red);
+    myLine(bx(351), by(590), bx(375), by(590), bright_red);
+    myLine(bx(311), by(480), bx(351), by(590), bright_red);
+    myLine(bx(335), by(480), bx(375), by(590), bright_red);
+
+    myRect(bx(158), by(590), bx(205), by(618), bright_red, black);
+    myRect(bx(345), by(590), bx(392), by(618), bright_red, black);
+
+    myLine(bx(185), by(335), bx(75), by(485), bright_red);
+    myLine(bx(208), by(335), bx(98), by(485), bright_red);
+    myLine(bx(365), by(335), bx(475), by(485), bright_red);
+    myLine(bx(342), by(335), bx(452), by(485), bright_red);
+
+    myLine(bx(75), by(485), bx(53), by(515), bright_red);
+    myLine(bx(98), by(485), bx(76), by(515), bright_red);
+    myLine(bx(53), by(515), bx(76), by(515), bright_red);
+    myLine(bx(75), by(485), bx(98), by(485), bright_red);
+    myLine(bx(475), by(485), bx(497), by(515), bright_red);
+    myLine(bx(452), by(485), bx(474), by(515), bright_red);
+    myLine(bx(497), by(515), bx(474), by(515), bright_red);
+    myLine(bx(452), by(485), bx(475), by(485), bright_red);
+}
+
+void DrawBullet(int x, int y, COLORREF col)
+{
+    myRect(x, y, x + 8, y + 4, col, col);
+}
+
+void DrawEnemyBullet(int x, int y)
+{
+    myRect(x, y, x + 8, y + 8, RGB(0, 0, 0), RGB(255, 200, 0));
+}
+
+// DrawHealth: draw one red box for every health point.
+void DrawHealth(int hp)
+{
+    for (int i = 0; i < hp; i++)
+        myRect(20 + i * 35, 20, 45 + i * 35, 45, RGB(0, 0, 0), RGB(255, 0, 0));
+}
+
+// DrawAmmo: draw one white box for every bullet we have.
+void DrawAmmo(int count)
+{
+    for (int i = 0; i < count; i++)
+        myRect(20 + i * 12, 58, 28 + i * 12, 78, RGB(0, 0, 0), RGB(255, 255, 255));
+}
+
+// Ammo pack = black box containing two vertical white bullets
+void DrawAmmoPack(int x, int y)
+{
+    myRect(x, y, x + 28, y + 40, RGB(0, 0, 0), RGB(0, 0, 0));          // black box
+    myRect(x + 6, y + 6, x + 12, y + 18, RGB(255, 255, 255), RGB(255, 255, 255)); // top bullet
+    myRect(x + 16, y + 6, x + 22, y + 18, RGB(255, 255, 255), RGB(255, 255, 255));
+    myRect(x + 6, y + 22, x + 12, y + 34, RGB(255, 255, 255), RGB(255, 255, 255)); // bottom bullet
+    myRect(x + 16, y + 22, x + 22, y + 34, RGB(255, 255, 255), RGB(255, 255, 255));
+}
+
+// hideCursor: hide the blinking cursor so the game screen look clean.
+void hideCursor()
+{
+    CONSOLE_CURSOR_INFO info;
+    info.dwSize = 1;
+    info.bVisible = FALSE;
+    SetConsoleCursorInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info);
+}
+
+// -----------------------------------------------------------------
+// Collision helpers
+// -----------------------------------------------------------------
+// OverlapsPlatformX: check if the player is at the same left-right place of platform number i.
+bool OverlapsPlatformX(int posX, int i)
+{
+    int px = platCoords[i][0];
+    return (posX + playerHalfWidth > px) && (posX - playerHalfWidth < px + platWidth);
+}
+
+// SideHit: check if the player body is inside the SIDE of a platform.
+// If yes, we move the player back, so he cannot walk through the platform.
+bool SideHit(int posX, int posY)
+{
+    int top = posY - playerHeadOffset;
+    int bottom = posY + playerFootOffset;
+    for (int i = 0; i < numPlatforms; i++) {
+        int py = platCoords[i][1];
+        int pBottom = py + platHeight;
+        if (OverlapsPlatformX(posX, i) && bottom > py && top < pBottom)
+            return true;
+    }
+    return false;
+}
+
+// TryLand: check if the player is landing (falling down) on the ground or on a platform.
+// It only work when the player is falling (vy more than 0).
+// We look at the feet: if old feet were ABOVE the platform top and new feet are ON or UNDER it, player landed.
+// We check old AND new place, so a fast fall cannot go through the platform.
+// landY give back the y place where we must put the player.
+bool TryLand(int posX, int oldY, int newY, double vy, int& landY)
+{
+    if (vy <= 0) return false;
+    int oldFeet = oldY + playerFootOffset;
+    int newFeet = newY + playerFootOffset;
+    bool found = false;
+    landY = groundY;
+
+    if (newY >= groundY) {
+        landY = groundY;
+        found = true;
+    }
+    for (int i = 0; i < numPlatforms; i++) {
+        int py = platCoords[i][1];
+        if (OverlapsPlatformX(posX, i) && oldFeet <= py && newFeet >= py) {
+            int candidate = py - playerFootOffset;
+            if (!found || candidate < landY) {
+                landY = candidate;
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+
+// HitPlatformBottom: when player jump up, check if his head hit the bottom of a platform.
+// If yes, push him down and stop the jump.
+bool HitPlatformBottom(int posX, int oldY, int newY, double vy, int& pushY)
+{
+    if (vy >= 0) return false;
+    int oldHead = oldY - playerHeadOffset;
+    int newHead = newY - playerHeadOffset;
+    for (int i = 0; i < numPlatforms; i++) {
+        int pBottom = platCoords[i][1] + platHeight;
+        if (OverlapsPlatformX(posX, i) && oldHead >= pBottom && newHead <= pBottom) {
+            pushY = pBottom + playerHeadOffset;
+            return true;
+        }
+    }
+    return false;
+}
+
+// BodyTouchesPlayer (Level 1): check if the player touch any alive enemy. Every enemy is a box. If boxes touch, give true.
+bool BodyTouchesPlayer(int px, int py)
+{
+    // Make the player box: pl = left, pr = right, pt = top, pb = bottom.
+    int pl = px - playerHalfWidth;
+    int pr = px + playerHalfWidth;
+    int pt = py - playerHeadOffset;
+    int pb = py + playerFootOffset;
+
+    for (int i = 0; i < enemyCount; i++) {
+        if (!enemyAlive[i]) continue;
+
+        int left, right, top, bottom;
+        if (enemyType[i] == 1) {
+            left = enemyX[i] - 30; right = enemyX[i] + 100;
+            top = enemyY[i];      bottom = enemyY[i] + 100;
+        }
+        else {
+            left = enemyX[i] - 5;  right = enemyX[i] + 60;
+            top = enemyY[i];      bottom = enemyY[i] + 80;
+        }
+
+        // BOX TOUCH RULE: two boxes touch when all 4 things are true:
+        // right of player > left of enemy, and left of player < right of enemy,
+        // and bottom of player > top of enemy, and top of player < bottom of enemy.
+        if (pr > left && pl < right && pb > top && pt < bottom)
+            return true;
+    }
+    return false;
+}
+
+// EnemyBulletHitsPlayer (Level 2): check if any enemy bullet touch the player box. If yes, remove that bullet and give true.
+bool EnemyBulletHitsPlayer(int px, int py)
+{
+    // Make the player box: pl = left, pr = right, pt = top, pb = bottom.
+    int pl = px - playerHalfWidth;
+    int pr = px + playerHalfWidth;
+    int pt = py - playerHeadOffset;
+    int pb = py + playerFootOffset;
+
+    for (int i = 0; i < maxEnemyBullets; i++) {
+        if (ebActive[i] && ebX[i] + 8 > pl && ebX[i] < pr && ebY[i] + 8 > pt && ebY[i] < pb) {
+            ebActive[i] = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+// PlayerTouchesAmmoPack: check if the player box touch the ammo pack box.
+bool PlayerTouchesAmmoPack(int px, int py)
+{
+    if (!ammoPackActive) return false;
+    // Make the player box: pl = left, pr = right, pt = top, pb = bottom.
+    int pl = px - playerHalfWidth;
+    int pr = px + playerHalfWidth;
+    int pt = py - playerHeadOffset;
+    int pb = py + playerFootOffset;
+
+    return (pr > ammoPackX && pl < ammoPackX + 28 &&
+        pb > ammoPackY && pt < ammoPackY + 40);
+}
+
+// -----------------------------------------------------------------
+// Ammo pack system
+// -----------------------------------------------------------------
+// SpawnAmmoPack: put a new ammo pack on platform number 2.
+void SpawnAmmoPack()
+{
+    // Always on the 2nd platform from the bottom (index 2)
+    ammoPackX = platCoords[2][0] + 100;          // roughly middle of the platform
+    ammoPackY = platCoords[2][1] - 45;          // just above the platform surface
+    ammoPackActive = true;
+    ammoSpawnTimer = 0;
+}
+
+// UpdateAmmoPack: if no pack is on screen, count frames. After 200 frames (about 4 seconds) make a new pack.
+void UpdateAmmoPack()
+{
+    if (ammoPackActive) return;                  // already on screen
+
+    ammoSpawnTimer++;
+    if (ammoSpawnTimer >= ammoSpawnFrames) {
+        SpawnAmmoPack();
+    }
+}
+
+// -----------------------------------------------------------------
+// Bullet / enemy helpers
+// -----------------------------------------------------------------
+// SpawnBullet: make a new player bullet.
+// We cannot shoot if ammo is 0 or if 8 bullets are already flying.
+void SpawnBullet(int px, int py, int facing)
+{
+    if (ammo <= 0) return;                       // cannot fire without ammo
+    if (bulletCount >= maxBullets) return;
+
+    for (int i = 0; i < maxBullets; i++) {
+        // Find the first free place in the bullet arrays and put the new bullet there.
+        if (!bulletActive[i]) {
+            // Bullet start from the gun: right side if facing right, left side if facing left.
+            bulletX[i] = (facing > 0) ? px + 60 : px - 65;
+            bulletY[i] = py + 35;
+            bulletDir[i] = facing;
+            bulletActive[i] = true;
+            bulletCount++;
+            ammo--;                              // consume one bullet
+            playShootSound();                    // SOUND: play shoot sound only when bullet really come out
+            break;
+        }
+    }
+}
+
+// UpdateBullets: move all player bullets and check what they hit.
+// A bullet is removed if it go out of the screen, hit a platform or hit an enemy.
+void UpdateBullets()
+{
+    const int bulletSpeed = 30;
+    for (int i = 0; i < maxBullets; i++) {
+        if (!bulletActive[i]) continue;
+        // Move the bullet 30 pixels every frame. Direction 1 = right, -1 = left.
+        bulletX[i] += bulletDir[i] * bulletSpeed;
+        // remove = true means this bullet must disappear after the checks.
+        bool remove = false;
+
+        // Bullet go out of the screen.
+        if (bulletX[i] < 40 || bulletX[i] > 1900)
+            remove = true;
+
+        // Does the bullet hit a platform? Platforms stop the bullets.
+        for (int p = 0; p < numPlatforms && !remove; p++) {
+            int px = platCoords[p][0];
+            int py = platCoords[p][1];
+            if (bulletX[i] + 8 >= px && bulletX[i] <= px + platWidth &&
+                bulletY[i] + 4 >= py && bulletY[i] <= py + platHeight)
+                remove = true;
+        }
+
+        // Check every enemy: did the bullet touch the enemy box?
+        for (int e = 0; e < enemyCount && !remove; e++) {
+            if (!enemyAlive[e]) continue;
+
+            int left, right, top, bottom;
+            if (enemyType[e] == 1) {
+                left = enemyX[e] - 30; right = enemyX[e] + 100;
+                top = enemyY[e];      bottom = enemyY[e] + 100;
+            }
+            else if (enemyType[e] == 2) {
+                left = enemyX[e] - 5;  right = enemyX[e] + 60;
+                top = enemyY[e];      bottom = enemyY[e] + 80;
+            }
+            else {
+                left = enemyX[e] - enemyHalfWidth;
+                right = enemyX[e] + enemyHalfWidth;
+                top = enemyY[e] - enemyTopOffset;
+                bottom = enemyY[e] + enemyBottomOffset;
+            }
+
+            if (bulletX[i] + 8 >= left && bulletX[i] <= right &&
+                bulletY[i] + 4 >= top && bulletY[i] <= bottom)
+            {
+                // OGRE RULE: ogre can only be hurt from the back.
+                // If the bullet come from the front, nothing happen and the bullet keep flying.
+                if (enemyType[e] == 1 && bulletDir[i] != enemyDir[e])
+                    continue;
+
+                // Enemy lose 1 health. If health is 0 or less, enemy die.
+                enemyHealth[e]--;
+                if (enemyHealth[e] <= 0) {
+                    enemyAlive[e] = false;
+                    playKillSound();             // SOUND: enemy is dead so play kill sound
+                }
+                else {
+                    playHitSound();              // SOUND: enemy still alive so play only small hit sound
+                }
+                remove = true;
+            }
+        }
+
+        // Same check for the miniboss.
+        for (int m = 0; m < minibosscount && !remove; m++) {
+            if (minibossAlive[m] &&
+                bulletX[i] + 8 >= minibossX[m] - 35 && bulletX[i] <= minibossX[m] + 35 &&
+                bulletY[i] + 4 >= minibossY[m] - 85 && bulletY[i] <= minibossY[m] + 60)
+            {
+                minibossHealth[m]--;
+                if (minibossHealth[m] <= 0) {
+                    minibossAlive[m] = false;
+                    playKillSound();             // SOUND: miniboss is dead
+                }
+                else {
+                    playHitSound();              // SOUND: miniboss got hit but not dead
+                }
+                remove = true;
+            }
+        }
+
+        // Same check for the final boss.
+        if (fbAlive && !remove &&
+            bulletX[i] + 8 >= fbX - fbHalfWidth && bulletX[i] <= fbX + fbHalfWidth &&
+            bulletY[i] + 4 >= fbY - fbHeight && bulletY[i] <= fbY)
+        {
+            fbHealth--;
+            if (fbHealth <= 0) {
+                fbAlive = false;
+                playKillSound();                 // SOUND: final boss is dead
+            }
+            else {
+                playHitSound();                  // SOUND: final boss got hit but not dead
+            }
+            remove = true;
+        }
+
+        // This bullet is finished: free its place for the next bullet and make bulletCount smaller.
+        if (remove) {
+            bulletActive[i] = false;
+            bulletCount--;
+        }
+    }
+}
+
+// UpdateEnemies: enemies walk left and right. When they reach the left or right limit, they turn back.
+void UpdateEnemies()
+{
+    for (int i = 0; i < enemyCount; i++) {
+        if (!enemyAlive[i]) continue;
+        // Speed is 4 pixels. enemyDir is 1 (right) or -1 (left).
+        enemyX[i] += enemyDir[i] * 4;
+        if (enemyX[i] <= enemyLeft[i] || enemyX[i] >= enemyRight[i])
+            enemyDir[i] = -enemyDir[i];
+    }
+}
+
+// Updateminiboss: same walking like the enemies.
+void Updateminiboss()
+{
+    for (int i = 0; i < minibosscount; i++) {
+        if (!minibossAlive[i]) continue;
+        minibossX[i] += minibossDir[i] * 4;
+        if (minibossX[i] <= minibossLeft[i] || minibossX[i] >= minibossRight[i])
+            minibossDir[i] = -minibossDir[i];
+    }
+}
+
+// UpdateFinalBoss: same walking, but slower (3 pixels).
+void UpdateFinalBoss()
+{
+    if (!fbAlive) return;
+    fbX += fbDir * 3;
+    if (fbX <= fbLeft || fbX >= fbRight)
+        fbDir = -fbDir;
+}
+
+// ResetEnemyBullets: remove all the enemy bullets from the screen.
+void ResetEnemyBullets()
+{
+    for (int i = 0; i < maxEnemyBullets; i++) {
+        ebActive[i] = false;
+        ebX[i] = ebY[i] = ebVx[i] = ebVy[i] = 0;
+    }
+}
+
+// SpawnEnemyBullet: make an enemy bullet that fly straight to the player.
+// (sx, sy) = where the enemy is. (tx, ty) = where the player is.
+void SpawnEnemyBullet(int sx, int sy, int tx, int ty)
+{
+    const double speed = 11.0;
+    for (int i = 0; i < maxEnemyBullets; i++) {
+        if (!ebActive[i]) {
+            // dx and dy = how far the player is from the enemy (sideways and up/down).
+            double dx = tx - sx;
+            double dy = ty - sy;
+            // Pythagoras: this is the straight distance to the player.
+            double dist = sqrt(dx * dx + dy * dy);
+            // dist cannot be 0, because we divide by it (divide by 0 crash the program).
+            if (dist < 1) dist = 1;
+            ebX[i] = sx;
+            ebY[i] = sy;
+            // dx / dist = only the direction (length 1). Then multiply by speed.
+            // So every bullet have the same speed (11) in any angle.
+            ebVx[i] = dx / dist * speed;
+            ebVy[i] = dy / dist * speed;
+            ebActive[i] = true;
+            break;
+        }
+    }
+}
+
+// UpdateEnemyFire: enemy shooting. Every shooter have a timer. The timer go down every frame.
+// When the timer is 0 the enemy shoot, then timer start again with a random number, so the shots are not same time.
+void UpdateEnemyFire(int px, int py)
+{
+    for (int i = 0; i < enemyCount; i++) {
+        if (!enemyAlive[i]) continue;
+        enemyShootTimer[i]--;
+        if (enemyShootTimer[i] <= 0) {
+            // Soldier shoot only if the player is near (less than 1000 pixels).
+            if (abs(px - enemyX[i]) < 1000)
+                SpawnEnemyBullet(enemyX[i], enemyY[i], px, py + 40);
+            // Random time between 45 and 74 frames for the next shot.
+            enemyShootTimer[i] = 45 + rand() % 30;
+        }
+    }
+    for (int m = 0; m < minibosscount; m++) {
+        if (!minibossAlive[m]) continue;
+        minibossShootTimer[m]--;
+        if (minibossShootTimer[m] <= 0) {
+            SpawnEnemyBullet(minibossX[m], minibossY[m], px, py + 40);
+            minibossShootTimer[m] = 25 + rand() % 15;
+        }
+    }
+    if (fbAlive) {
+        fbShootTimer--;
+        if (fbShootTimer <= 0) {
+            SpawnEnemyBullet(fbX, fbY - fbBulletHeight, px, py + 40);
+            SpawnEnemyBullet(fbX, fbY - fbBulletHeight, px, py - 120);
+            SpawnEnemyBullet(fbX, fbY - fbBulletHeight, px, py + 200);
+            fbShootTimer = 15 + rand() % 10;
+        }
+    }
+}
+
+// UpdateEnemyBullets: move enemy bullets (add the speed to the place every frame).
+// Remove the bullet if it go out of the screen or hit a platform. So platforms are a safe place.
+void UpdateEnemyBullets()
+{
+    for (int i = 0; i < maxEnemyBullets; i++) {
+        if (!ebActive[i]) continue;
+        ebX[i] += ebVx[i];
+        ebY[i] += ebVy[i];
+        // remove = true means this bullet must disappear after the checks.
+        bool remove = false;
+        if (ebX[i] < 0 || ebX[i] > 1920 || ebY[i] < 0 || ebY[i] > 1050)
+            remove = true;
+        // Does the bullet hit a platform? Platforms stop the bullets.
+        for (int p = 0; p < numPlatforms && !remove; p++) {
+            int px = platCoords[p][0];
+            int py = platCoords[p][1];
+            if (ebX[i] + 8 >= px && ebX[i] <= px + platWidth &&
+                ebY[i] + 8 >= py && ebY[i] <= py + platHeight)
+                remove = true;
+        }
+        if (remove) ebActive[i] = false;
+    }
+}
+
+// -----------------------------------------------------------------
+// LEVEL 1
+// -----------------------------------------------------------------
+// LEVEL 1: give back true if the player kill all enemies, false if not.
+bool Level1()
+{
+    // Player start values. playerVx and playerVy = speed in x and y.
+    // onGround true = player is standing. facing 1 = looking right.
+    int playerX = 963;
+    int playerY = groundY;
+    double playerVx = 0;
+    double playerVy = 0;
+    bool onGround = true;
+    int facing = 1;
+    int playerHealth = startHealth;
+    int hurtTimer = 0;
+    playerDied = false;
+    ammo = startAmmo;
+
+    for (int i = 0; i < maxBullets; i++) {
+        bulletActive[i] = false;
+        bulletX[i] = bulletY[i] = bulletDir[i] = 0;
+    }
+    bulletCount = 0;
+    ResetEnemyBullets();
+    ammoPackActive = false;
+    ammoSpawnTimer = 0;
+
+    // enemies
+    // Make the enemies. enemyType 1 = ogre, 2 = UFO. Ogre need 3 hits, UFO need 1 hit.
+    enemyX[0] = 1800; enemyY[0] = groundY; enemyDir[0] = -1;
+    enemyLeft[0] = 45; enemyRight[0] = 1800;
+    enemyHealth[0] = 3; enemyType[0] = 1; enemyAlive[0] = true;
+
+    enemyX[1] = 45; enemyY[1] = groundY; enemyDir[1] = 1;
+    enemyLeft[1] = 45; enemyRight[1] = 1800;
+    enemyHealth[1] = 3; enemyType[1] = 1; enemyAlive[1] = true;
+
+    enemyX[2] = 500;
+    enemyY[2] = platCoords[0][1] - 90;
+    enemyDir[2] = 1;
+    enemyLeft[2] = 420; enemyRight[2] = 620;
+    enemyHealth[2] = 3; enemyType[2] = 1; enemyAlive[2] = true;
+
+    enemyX[3] = 1800; enemyY[3] = 380; enemyDir[3] = -1;
+    enemyLeft[3] = 45; enemyRight[3] = 1800;
+    enemyHealth[3] = 1; enemyType[3] = 2; enemyAlive[3] = true;
+
+    enemyX[4] = 45; enemyY[4] = 580; enemyDir[4] = 1;
+    enemyLeft[4] = 45; enemyRight[4] = 1800;
+    enemyHealth[4] = 1; enemyType[4] = 2; enemyAlive[4] = true;
+
+    enemyX[5] = 1800; enemyY[5] = 80; enemyDir[5] = -1;
+    enemyLeft[5] = 45; enemyRight[5] = 1800;
+    enemyHealth[5] = 1; enemyType[5] = 2; enemyAlive[5] = true;
+
+    enemyX[6] = 1800; enemyY[6] = 250; enemyDir[6] = -1;
+    enemyLeft[6] = 660; enemyRight[6] = 1800;
+    enemyHealth[6] = 1; enemyType[6] = 2; enemyAlive[6] = true;
+
+    enemyCount = 7;
+
+    // old... variables = I save where things were before they move, because I need to erase the old picture later.
+    int oldPX = playerX, oldPY = playerY, oldHealth = playerHealth, oldAmmo = ammo;
+    int oldEX[maxEnemies] = {}, oldEY[maxEnemies] = {};
+    bool oldEAlive[maxEnemies] = {};
+    int oldBX[maxBullets] = {}, oldBY[maxBullets] = {};
+    bool oldBOn[maxBullets] = {};
+    bool oldPackActive = false;
+    int  oldPackX = 0, oldPackY = 0;
+
+    // Paint the screen blue and the ground green (only one time, in the start).
+    RECT screen;
+    GetClientRect(GetConsoleWindow(), &screen);
+    myRect(0, 0, (int)(1.5 * screen.right), (int)(1.5 * screen.bottom), RGB(0, 0, 0), backColor);
+    myRect(0, groundTop, 1920, 1100, RGB(0, 100, 0), RGB(0, 130, 0));
+
+    // running = true means the level loop is working. When it is false the level end.
+    bool running = true;
+    hideCursor();
+
+    // GAME LOOP: every round of this loop is ONE FRAME.
+    // In every frame: read key, move the player, move the world, check touching, draw, wait.
+    while (running)
+    {
+        // Read a key (wait max 5 ms). Only ONE key can be read in one frame.
+        int key = CheckKeyPressed(5);
+        // ESC = leave the level.
+        if (key == 27) { running = false; break; }
+
+        // D = go right, A = go left. Speed is 10 on the ground and less in the air.
+        // If no move key is pressed and the player is on the ground, he stop.
+        if (key == 'D' || key == 'd') {
+            facing = 1;
+            playerVx = onGround ? 10 : 8;
+        }
+        else if (key == 'A' || key == 'a') {
+            facing = -1;
+            playerVx = onGround ? -10 : -8;
+        }
+        else if (onGround) playerVx = 0;
+
+        // J = short jump. Only when standing on the ground (so no double jump). Speed is minus = go up.
+        if ((key == 'J' || key == 'j') && onGround) {
+            playerVy = -jumpSpeed;
+            onGround = false;
+        }
+        // L = long jump (more strong).
+        if ((key == 'L' || key == 'l') && onGround) {
+            playerVy = -longJumpSpeed;
+            onGround = false;
+        }
+        // SPACE = shoot.
+        if (key == ' ') SpawnBullet(playerX, playerY, facing);
+
+        // Save the old places before moving (to erase them later).
+        oldPX = playerX; oldPY = playerY; oldHealth = playerHealth; oldAmmo = ammo;
+        for (int i = 0; i < enemyCount; i++) {
+            oldEX[i] = enemyX[i]; oldEY[i] = enemyY[i];
+            oldEAlive[i] = enemyAlive[i];
+        }
+        for (int i = 0; i < maxBullets; i++) {
+            oldBX[i] = bulletX[i]; oldBY[i] = bulletY[i];
+            oldBOn[i] = bulletActive[i];
+        }
+        oldPackActive = ammoPackActive;
+        oldPackX = ammoPackX; oldPackY = ammoPackY;
+
+        // MOVE LEFT/RIGHT: add the speed to x. Keep the player inside the screen.
+        // If the player hit the side of a platform, put him back to the old x.
+        int oldX = playerX;
+        playerX += (int)playerVx;
+        if (playerX < 45) playerX = 45;
+        if (playerX > 1880) playerX = 1880;
+        if (SideHit(playerX, playerY)) {
+            playerX = oldX;
+            if (onGround) playerVx = 0;
+        }
+
+        // MOVE UP/DOWN: gravity add to the fall speed every frame, then y change by that speed.
+        // Fall speed cannot be more than maxFall.
+        int oldY = playerY;
+        playerVy += G;
+        if (playerVy > maxFall) playerVy = maxFall;
+        playerY += (int)playerVy;
+
+        // First onGround is false. Then check two things:
+        // 1) head hit the bottom of a platform?   2) feet landing on the ground or on a platform?
+        int pushY, landY;
+        onGround = false;
+        if (HitPlatformBottom(playerX, oldY, playerY, playerVy, pushY)) {
+            playerY = pushY; playerVy = 0;
+        }
+        else if (TryLand(playerX, oldY, playerY, playerVy, landY)) {
+            playerY = landY; playerVy = 0; onGround = true;
+        }
+
+        // Now move everything in the game (bullets, enemies, ammo pack...).
+        UpdateBullets();
+        UpdateEnemies();
+        UpdateAmmoPack();
+
+        // collect ammo pack
+        if (PlayerTouchesAmmoPack(playerX, playerY)) {
+            // Ammo pack give 4 bullets, but the max is 20.
+            ammo += ammoPackAmount;
+            playPickupSound();                   // SOUND: player take the ammo pack
+            if (ammo > maxAmmo) ammo = maxAmmo;
+            ammoPackActive = false;
+        }
+
+        // touch damage (Level 1 only)
+        // hurtTimer = safe time after getting hurt. It go down by 1 every frame.
+        // Player can get hurt again only when it is 0.
+        if (hurtTimer > 0) hurtTimer--;
+        if (hurtTimer == 0 && BodyTouchesPlayer(playerX, playerY)) {
+            playerHealth--;
+            playHurtSound();                     // SOUND: player touch enemy and lose health
+            // Start the safe time (50 frames).
+            hurtTimer = hurtFrames;
+            // Health 0 = player die. playerDied = true, so main show GAME OVER.
+            if (playerHealth <= 0) {
+                playerDied = true;
+                running = false;
+            }
+        }
+
+        // Count the alive enemies. If no enemy is alive, player win level 1.
+        int alive = 0;
+        for (int i = 0; i < enemyCount; i++)
+            if (enemyAlive[i]) alive++;
+        if (alive == 0) {
+            running = false;
+            return true;
+        }
+
+        // draw
+        // DRAWING TRICK: I dont clear the whole screen (it flicker too much).
+        // I only erase small boxes on the OLD places, then I draw everything on the NEW places.
+        EraseBox(oldPX - 80, oldPY - 40, oldPX + 80, oldPY + 105);
+        for (int i = 0; i < enemyCount; i++)
+            if (oldEAlive[i])
+                EraseBox(oldEX[i] - 50, oldEY[i] - 20, oldEX[i] + 120, oldEY[i] + 110);
+        for (int i = 0; i < maxBullets; i++)
+            if (oldBOn[i])
+                EraseBox(oldBX[i] - 2, oldBY[i] - 2, oldBX[i] + 12, oldBY[i] + 8);
+        if (oldPackActive)
+            EraseBox(oldPackX - 2, oldPackY - 2, oldPackX + 30, oldPackY + 42);
+        if (playerHealth != oldHealth)
+            EraseBox(15, 15, 20 + startHealth * 35, 50);
+        if (ammo != oldAmmo)
+            EraseBox(15, 52, 30 + maxAmmo * 12, 82);
+
+        // Now draw everything on the new places (platforms, enemies, bullets, player).
+        for (int i = 0; i < numPlatforms; i++)
+            DrawPlatform(platCoords[i][0], platCoords[i][1]);
+
+        for (int i = 0; i < enemyCount; i++) {
+            if (!enemyAlive[i]) continue;
+            if (enemyType[i] == 1)
+                DrawOgre(enemyX[i], enemyY[i], enemyDir[i], RGB(0, 0, 0), RGB(110, 107, 17));
+            else
+                DrawUFO(enemyX[i], enemyY[i], enemyDir[i], RGB(0, 0, 0), RGB(192, 192, 192));
+        }
+
+        for (int i = 0; i < maxBullets; i++)
+            if (bulletActive[i])
+                DrawBullet(bulletX[i], bulletY[i], RGB(0, 0, 0));
+
+        if (ammoPackActive)
+            DrawAmmoPack(ammoPackX, ammoPackY);
+
+        DrawPlayer(playerX, playerY, facing, playerColor, backColor);
+        // Health = red boxes at top left. Ammo = white boxes under them.
+        DrawHealth(playerHealth);
+        DrawAmmo(ammo);
+
+        hideCursor();
+        // Wait 20 ms. Without this the game is too fast.
+        Sleep(frameDelay);
+    }
+    return false;
+}
+
+// -----------------------------------------------------------------
+// LEVEL 2
+// -----------------------------------------------------------------
+// LEVEL 2 (PlayGame): give back true if the player win, false if he die or press ESC.
+bool PlayGame()
+{
+    // Player start values. playerVx and playerVy = speed in x and y.
+    // onGround true = player is standing. facing 1 = looking right.
+    int playerX = 45;
+    int playerY = groundY;
+    double playerVx = 0;
+    double playerVy = 0;
+    bool onGround = true;
+    int facing = 1;
+    bool completed = false;
+    int playerHealth = startHealth;
+    int hurtTimer = 0;
+    playerDied = false;
+    ammo = startAmmo;
+
+    for (int i = 0; i < maxBullets; i++) {
+        bulletActive[i] = false;
+        bulletX[i] = bulletY[i] = bulletDir[i] = 0;
+    }
+    bulletCount = 0;
+    ResetEnemyBullets();
+    ammoPackActive = false;
+    ammoSpawnTimer = 0;
+
+    // soldiers
+    // Make the 2 soldiers (enemyType 0). They walk between enemyLeft and enemyRight.
+    // Their shoot timers are different, so they dont shoot in the same time.
+    enemyX[0] = 500;  enemyY[0] = platCoords[0][1] - 40;
+    enemyDir[0] = 1;  enemyLeft[0] = 420; enemyRight[0] = 620;
+    enemyHealth[0] = enemyStartHealth; enemyType[0] = 0;
+    enemyShootTimer[0] = 40; enemyAlive[0] = true;
+
+    enemyX[1] = 900;  enemyY[1] = 500 - 40;
+    enemyDir[1] = -1; enemyLeft[1] = 800; enemyRight[1] = 1000;
+    enemyHealth[1] = enemyStartHealth; enemyType[1] = 0;
+    enemyShootTimer[1] = 70; enemyAlive[1] = true;
+
+    enemyCount = 2;
+
+    // miniboss
+    // Miniboss is NOT alive in the start (alive = false). It come after the soldiers die.
+    minibossX[0] = 1800; minibossY[0] = 940;
+    minibossDir[0] = -1; minibossLeft[0] = 100; minibossRight[0] = 1800;
+    minibossHealth[0] = minibossStartHealth; minibossShootTimer[0] = 50;
+    minibossAlive[0] = false;
+    minibosscount = 1;
+    // bossSpawned and finalSpawned = one time switches, so each boss come only one time.
+    bool bossSpawned = false;
+
+    fbAlive = false;
+    bool finalSpawned = false;
+
+    // old... variables = I save where things were before they move, because I need to erase the old picture later.
+    int oldPX = playerX, oldPY = playerY, oldHealth = playerHealth, oldAmmo = ammo;
+    int oldEX[maxEnemies] = {}, oldEY[maxEnemies] = {};
+    bool oldEAlive[maxEnemies] = {};
+    int oldMX = 0, oldMY = 0; bool oldMAlive = false;
+    int oldFX = 0, oldFY = 0; bool oldFAlive = false;
+    int oldBX[maxBullets] = {}, oldBY[maxBullets] = {};
+    bool oldBOn[maxBullets] = {};
+    int oldEbX[maxEnemyBullets] = {}, oldEbY[maxEnemyBullets] = {};
+    bool oldEbOn[maxEnemyBullets] = {};
+    bool oldPackActive = false;
+    int  oldPackX = 0, oldPackY = 0;
+
+    // Paint the screen blue and the ground green (only one time, in the start).
+    RECT screen;
+    GetClientRect(GetConsoleWindow(), &screen);
+    myRect(0, 0, (int)(1.5 * screen.right), (int)(1.5 * screen.bottom), RGB(0, 0, 0), backColor);
+    myRect(0, groundTop, 1920, 1100, RGB(0, 100, 0), RGB(0, 130, 0));
+
+    // running = true means the level loop is working. When it is false the level end.
+    bool running = true;
+    hideCursor();
+
+    // GAME LOOP: every round of this loop is ONE FRAME.
+    // In every frame: read key, move the player, move the world, check touching, draw, wait.
+    while (running)
+    {
+        // Read a key (wait max 5 ms). Only ONE key can be read in one frame.
+        int key = CheckKeyPressed(5);
+        // ESC = leave the level.
+        if (key == 27) { running = false; break; }
+
+        // D = go right, A = go left. Speed is 10 on the ground and less in the air.
+        // If no move key is pressed and the player is on the ground, he stop.
+        if (key == 'D' || key == 'd') {
+            facing = 1;
+            playerVx = onGround ? 10 : 6;
+        }
+        else if (key == 'A' || key == 'a') {
+            facing = -1;
+            playerVx = onGround ? -10 : -6;
+        }
+        else if (onGround) playerVx = 0;
+
+        // J = short jump. Only when standing on the ground (so no double jump). Speed is minus = go up.
+        if ((key == 'J' || key == 'j') && onGround) {
+            playerVy = -jumpSpeed;
+            onGround = false;
+        }
+        // L = long jump (more strong).
+        if ((key == 'L' || key == 'l') && onGround) {
+            playerVy = -longJumpSpeed;
+            onGround = false;
+        }
+        // SPACE = shoot.
+        if (key == ' ') SpawnBullet(playerX, playerY, facing);
+
+        // Save the old places before moving (to erase them later).
+        oldPX = playerX; oldPY = playerY; oldHealth = playerHealth; oldAmmo = ammo;
+        for (int i = 0; i < enemyCount; i++) {
+            oldEX[i] = enemyX[i]; oldEY[i] = enemyY[i]; oldEAlive[i] = enemyAlive[i];
+        }
+        oldMX = minibossX[0]; oldMY = minibossY[0]; oldMAlive = minibossAlive[0];
+        oldFX = fbX; oldFY = fbY; oldFAlive = fbAlive;
+        for (int i = 0; i < maxBullets; i++) {
+            oldBX[i] = bulletX[i]; oldBY[i] = bulletY[i]; oldBOn[i] = bulletActive[i];
+        }
+        for (int i = 0; i < maxEnemyBullets; i++) {
+            oldEbX[i] = (int)ebX[i]; oldEbY[i] = (int)ebY[i]; oldEbOn[i] = ebActive[i];
+        }
+        oldPackActive = ammoPackActive;
+        oldPackX = ammoPackX; oldPackY = ammoPackY;
+
+        // MOVE LEFT/RIGHT: add the speed to x. Keep the player inside the screen.
+        // If the player hit the side of a platform, put him back to the old x.
+        int oldX = playerX;
+        playerX += (int)playerVx;
+        if (playerX < 45) playerX = 45;
+        if (playerX > 1880) playerX = 1880;
+        if (SideHit(playerX, playerY)) {
+            playerX = oldX;
+            if (onGround) playerVx = 0;
+        }
+
+        // MOVE UP/DOWN: gravity add to the fall speed every frame, then y change by that speed.
+        // Fall speed cannot be more than maxFall.
+        int oldY = playerY;
+        playerVy += G;
+        if (playerVy > maxFall) playerVy = maxFall;
+        playerY += (int)playerVy;
+
+        // First onGround is false. Then check two things:
+        // 1) head hit the bottom of a platform?   2) feet landing on the ground or on a platform?
+        int pushY, landY;
+        onGround = false;
+        if (HitPlatformBottom(playerX, oldY, playerY, playerVy, pushY)) {
+            playerY = pushY; playerVy = 0;
+        }
+        else if (TryLand(playerX, oldY, playerY, playerVy, landY)) {
+            playerY = landY; playerVy = 0; onGround = true;
+        }
+
+        // Now move everything in the game (bullets, enemies, ammo pack...).
+        UpdateBullets();
+        UpdateEnemies();
+        Updateminiboss();
+        UpdateFinalBoss();
+        // Enemies shoot at the player now.
+        UpdateEnemyFire(playerX, playerY);
+        // Move the enemy bullets.
+        UpdateEnemyBullets();
+        UpdateAmmoPack();
+
+        // collect ammo pack
+        if (PlayerTouchesAmmoPack(playerX, playerY)) {
+            // Ammo pack give 4 bullets, but the max is 20.
+            ammo += ammoPackAmount;
+            playPickupSound();                   // SOUND: player take the ammo pack
+            if (ammo > maxAmmo) ammo = maxAmmo;
+            ammoPackActive = false;
+        }
+
+        // Level 2: only enemy bullets hurt the player
+        // hurtTimer = safe time after getting hurt. It go down by 1 every frame.
+        // Player can get hurt again only when it is 0.
+        if (hurtTimer > 0) hurtTimer--;
+        if (hurtTimer == 0 && EnemyBulletHitsPlayer(playerX, playerY)) {
+            playerHealth--;
+            playHurtSound();                     // SOUND: enemy bullet hit the player
+            // Start the safe time (50 frames).
+            hurtTimer = hurtFrames;
+            // Health 0 = player die. playerDied = true, so main show GAME OVER.
+            if (playerHealth <= 0) {
+                playerDied = true;
+                running = false;
+            }
+        }
+
+        // STAGE 1 -> 2: when all soldiers are dead, the miniboss come.
+        // bossSpawned make sure it come only one time.
+        int aliveCount = 0;
+        for (int i = 0; i < enemyCount; i++)
+            if (enemyAlive[i]) aliveCount++;
+        if (aliveCount == 0 && !bossSpawned) {
+            bossSpawned = true;
+            minibossAlive[0] = true;
+            minibossHealth[0] = minibossStartHealth;
+            playBossSound();                     // SOUND: miniboss come, play the scary sound
+        }
+
+        // STAGE 2 -> 3: when the miniboss is dead, the final boss come (only one time).
+        int aliveMini = 0;
+        for (int i = 0; i < minibosscount; i++)
+            if (minibossAlive[i]) aliveMini++;
+        if (bossSpawned && aliveMini == 0 && !finalSpawned) {
+            finalSpawned = true;
+            fbX = 1700; fbY = 1000; fbDir = -1;
+            fbHealth = finalBossStartHealth;
+            fbShootTimer = 40;
+            fbAlive = true;
+            ResetEnemyBullets();
+            playBossSound();                     // SOUND: final boss come, play the scary sound
+        }
+
+        // Final boss dead = player win level 2. completed = true.
+        if (finalSpawned && !fbAlive && !playerDied) {
+            completed = true;
+            running = false;
+        }
+
+        // draw
+        // DRAWING TRICK: I dont clear the whole screen (it flicker too much).
+        // I only erase small boxes on the OLD places, then I draw everything on the NEW places.
+        EraseBox(oldPX - 80, oldPY - 40, oldPX + 80, oldPY + 105);
+        for (int i = 0; i < enemyCount; i++)
+            if (oldEAlive[i]) EraseBox(oldEX[i] - 25, oldEY[i] - 55, oldEX[i] + 25, oldEY[i] + 45);
+        if (oldMAlive) EraseBox(oldMX - 45, oldMY - 110, oldMX + 45, oldMY + 65);
+        if (oldFAlive) EraseBox(oldFX - 150, oldFY - 305, oldFX + 150, oldFY + 5);
+        for (int i = 0; i < maxBullets; i++)
+            if (oldBOn[i]) EraseBox(oldBX[i] - 2, oldBY[i] - 2, oldBX[i] + 12, oldBY[i] + 8);
+        for (int i = 0; i < maxEnemyBullets; i++)
+            if (oldEbOn[i]) EraseBox(oldEbX[i] - 2, oldEbY[i] - 2, oldEbX[i] + 12, oldEbY[i] + 12);
+        if (oldPackActive)
+            EraseBox(oldPackX - 2, oldPackY - 2, oldPackX + 30, oldPackY + 42);
+        if (playerHealth != oldHealth)
+            EraseBox(15, 15, 20 + startHealth * 35, 50);
+        if (ammo != oldAmmo)
+            EraseBox(15, 52, 30 + maxAmmo * 12, 82);
+
+        // Now draw everything on the new places (platforms, enemies, bullets, player).
+        for (int i = 0; i < numPlatforms; i++)
+            DrawPlatform(platCoords[i][0], platCoords[i][1]);
+
+        for (int i = 0; i < enemyCount; i++)
+            if (enemyAlive[i])
+                DrawEnemy(enemyX[i], enemyY[i], RGB(200, 30, 30), backColor);
+
+        for (int i = 0; i < minibosscount; i++)
+            if (minibossAlive[i])
+                DrawMiniBoss(minibossX[i], minibossY[i], RGB(120, 0, 160), backColor);
+
+        if (fbAlive)
+            DrawFinalBoss(fbX, fbY);
+
+        for (int i = 0; i < maxBullets; i++)
+            if (bulletActive[i])
+                DrawBullet(bulletX[i], bulletY[i], RGB(0, 0, 0));
+
+        for (int i = 0; i < maxEnemyBullets; i++)
+            if (ebActive[i])
+                DrawEnemyBullet((int)ebX[i], (int)ebY[i]);
+
+        if (ammoPackActive)
+            DrawAmmoPack(ammoPackX, ammoPackY);
+
+        DrawPlayer(playerX, playerY, facing, playerColor, backColor);
+        // Health = red boxes at top left. Ammo = white boxes under them.
+        DrawHealth(playerHealth);
+        DrawAmmo(ammo);
+
+        hideCursor();
+        // Wait 20 ms. Without this the game is too fast.
+        Sleep(frameDelay);
+    }
+
+    ClearScreen();
+    Sleep(150);
+    return completed;
+}
